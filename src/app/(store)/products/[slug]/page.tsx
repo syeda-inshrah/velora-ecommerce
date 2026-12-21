@@ -13,12 +13,12 @@ import { categoryName, detailImage, LOW_STOCK } from "@/lib/types";
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const p = getProductBySlug((await params).slug);
+  const p = await getProductBySlug((await params).slug);
   return p ? { title: p.name, description: p.description } : { title: "Product not found" };
 }
 
 export default async function ProductPage({ params }: Props) {
-  const p = getProductBySlug((await params).slug);
+  const p = await getProductBySlug((await params).slug);
   if (!p) notFound();
   const stock = p.stock === 0 ? "Sold out" : p.stock <= LOW_STOCK ? `In stock, ${p.stock} left` : "In stock";
   return (
@@ -49,7 +49,7 @@ export default async function ProductPage({ params }: Props) {
       </article>
       <section className="wrap pairs" aria-labelledby="pairs-title">
         <h2 id="pairs-title">Goes with</h2>
-        <div className="grid three">{goesWith(p).map((q) => <ProductCard key={q.id} product={q} sizes="(max-width: 700px) 50vw, 30vw" />)}</div>
+        <div className="grid three">{(await goesWith(p)).map((q) => <ProductCard key={q.id} product={q} sizes="(max-width: 700px) 50vw, 30vw" />)}</div>
       </section>
     </>
   );

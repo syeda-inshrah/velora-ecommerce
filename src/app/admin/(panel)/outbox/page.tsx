@@ -6,7 +6,7 @@ const LABEL: Record<string, string> = { simulated: "Saved, not sent", queued: "Q
 
 export default async function Outbox() {
   await requireAdmin();
-  const items = listOutbox();
+  const items = await listOutbox();
   const live = env().transport === "smtp";
   return (
     <>

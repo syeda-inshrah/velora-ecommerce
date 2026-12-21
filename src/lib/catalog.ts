@@ -1,4 +1,4 @@
-import { getDb } from "./db";
+import { db } from "./db";
 import { PAIRS } from "./seed";
 import type { CategoryId, Product } from "./types";
 
@@ -14,18 +14,18 @@ export function toProduct(r: Row): Product {
   };
 }
 
-export function listProducts(includeInactive = false): Product[] {
-  const rows = getDb().prepare(`SELECT * FROM products ${includeInactive ? "" : "WHERE active = 1"} ORDER BY sort_order, name`).all() as Row[];
+export async function listProducts(includeInactive = false): Promise<Product[]> {
+  const rows = await db.all<Row>(`SELECT * FROM products ${includeInactive ? "" : "WHERE active = 1"} ORDER BY sort_order, name`);
   return rows.map(toProduct);
 }
 
-export function getProductBySlug(slug: string): Product | null {
-  const r = getDb().prepare("SELECT * FROM products WHERE slug = ? AND active = 1").get(slug) as Row | undefined;
+export async function getProductBySlug(slug: string): Promise<Product | null> {
+  const r = await db.get<Row>("SELECT * FROM products WHERE slug = ? AND active = 1", slug);
   return r ? toProduct(r) : null;
 }
 
-export function getProductById(id: string): Product | null {
-  const r = getDb().prepare("SELECT * FROM products WHERE id = ?").get(id) as Row | undefined;
+export async function getProductById(id: string): Promise<Product | null> {
+  const r = await db.get<Row>("SELECT * FROM products WHERE id = ?", id);
   return r ? toProduct(r) : null;
 }
 
@@ -66,7 +66,12 @@ export type SortKey = "featured" | "price-asc" | "price-desc" | "name";
 export type Filters = { q?: string; category?: CategoryId; minCents?: number; maxCents?: number; inStock?: boolean; sort?: SortKey };
 
 /** Storefront search: every word must match somewhere. */
-export function searchProducts(f: Filters, source = listProducts()): Product[] {
+export async function searchProducts(f: Filters, source?: Product[]): Promise<Product[]> {
+  return searchIn(f, source ?? (await listProducts()));
+}
+
+/** The same search over products already loaded. */
+export function searchIn(f: Filters, source: Product[]): Product[] {
   const raw = (f.q ?? "").trim();
   // A query made only of stop words ("gift") still has to mean something.
   const ts = raw ? (terms(raw).length ? terms(raw) : (raw.toLowerCase().match(/[a-z0-9]+/g) ?? []).map(stem)) : [];
@@ -87,10 +92,9 @@ export function searchProducts(f: Filters, source = listProducts()): Product[] {
 }
 
 // ---------------------------------------------------------------- personal recommendations
-export function recordView(sessionId: string, productId: string) {
-  const db = getDb();
-  if (!db.prepare("SELECT 1 FROM products WHERE id = ? AND active = 1").get(productId)) return;
-  db.prepare("INSERT INTO product_views VALUES (?,?,?) ON CONFLICT DO UPDATE SET viewed_at = excluded.viewed_at").run(sessionId, productId, new Date().toISOString());
+export async function recordView(sessionId: string, productId: string) {
+  if (!(await db.get("SELECT 1 FROM products WHERE id = ? AND active = 1", productId))) return;
+  await db.run("INSERT INTO product_views VALUES (?,?,?) ON CONFLICT (session_id, product_id) DO UPDATE SET viewed_at = excluded.viewed_at", sessionId, productId, new Date().toISOString());
 }
 
 export type Recommendation = { product: Product; reason: string | null };
@@ -99,18 +103,19 @@ export type Recommendation = { product: Product; reason: string | null };
  * Scores in-stock products against this session's cart, demo orders and viewed products.
  * Each reason names the signal that actually earned the recommendation.
  */
-export function recommend(
+export async function recommend(
   sessionId: string | null,
   opts: { limit?: number; maxCents?: number; minCents?: number; category?: CategoryId; terms?: string[]; exclude?: string[]; giftOnly?: boolean } = {},
-): Recommendation[] {
-  const db = getDb();
-  const all = listProducts();
+): Promise<Recommendation[]> {
+  const all = await listProducts();
   const byId = new Map(all.map((p) => [p.id, p]));
   const bySlug = new Map(all.map((p) => [p.slug, p]));
-  const get = (sql: string) => (sessionId ? (db.prepare(sql).pluck().all(sessionId) as string[]) : []);
-  const cart = get("SELECT i.product_id FROM cart_items i JOIN carts c ON c.id = i.cart_id WHERE c.session_id = ? ORDER BY i.added_at DESC");
-  const bought = get("SELECT DISTINCT i.product_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.session_id = ? AND o.order_status <> 'cancelled'");
-  const viewed = get("SELECT product_id FROM product_views WHERE session_id = ? ORDER BY viewed_at DESC LIMIT 6");
+  const get = async (sql: string) => (sessionId ? await db.column<string>(sql, sessionId) : []);
+  const [cart, bought, viewed] = await Promise.all([
+    get("SELECT i.product_id FROM cart_items i JOIN carts c ON c.id = i.cart_id WHERE c.session_id = ? ORDER BY i.added_at DESC"),
+    get("SELECT DISTINCT i.product_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.session_id = ? AND o.order_status <> 'cancelled'"),
+    get("SELECT product_id FROM product_views WHERE session_id = ? ORDER BY viewed_at DESC LIMIT 6"),
+  ]);
 
   const scored = new Map<string, { s: number; top: number; reason: string | null }>();
   const add = (id: string, s: number, reason: string | null) => {
@@ -146,8 +151,8 @@ export function recommend(
     .map(({ p, m }) => ({ product: p, reason: m?.reason ?? null }));
 }
 
-export function goesWith(p: Product): Product[] {
-  const all = listProducts();
+export async function goesWith(p: Product): Promise<Product[]> {
+  const all = await listProducts();
   const picks = (PAIRS[p.slug] ?? []).map((s) => all.find((q) => q.slug === s)).filter((q): q is Product => !!q);
   for (const q of all) if (picks.length < 3 && q.id !== p.id && q.category === p.category && !picks.includes(q)) picks.push(q);
   return picks.slice(0, 3);

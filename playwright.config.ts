@@ -22,7 +22,7 @@ export default defineConfig({
     reuseExistingServer: false,
     gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
     env: {
-      DEMO_MODE: "true", DATABASE_URL: "file:./test-results/db/e2e.db", AUTH_SECRET: "e2e-secret-e2e-secret-e2e-secret-0000", APP_ORIGIN: `http://localhost:${PORT}`,
+      DEMO_MODE: "true", DATABASE_URL: "", PGLITE_DIR: "test-results/db/pglite", AUTH_SECRET: "e2e-secret-e2e-secret-e2e-secret-0000", APP_ORIGIN: `http://localhost:${PORT}`,
       AI_PROVIDER: "rules", GROQ_API_KEY: "", GROQ_MODEL: "", EMAIL_TRANSPORT: "outbox", DEMO_TEST_RECIPIENT: "", SMTP_HOST: "", N8N_WEBHOOK_URL: "", N8N_WEBHOOK_SECRET: "",
       E2E_ADMIN_EMAIL: E2E_ADMIN.email, E2E_ADMIN_PASSWORD: E2E_ADMIN.password,
     },

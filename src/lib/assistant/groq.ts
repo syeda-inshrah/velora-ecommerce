@@ -38,20 +38,20 @@ export async function answerWithGroq(text: string, sessionId: string | null, his
   let policy = false;
   let calls = 0;
 
-  const run = (name: string, raw: string): unknown => {
+  const run = async (name: string, raw: string): Promise<unknown> => {
     const a = JSON.parse(raw || "{}") as Record<string, unknown>;
     const cat = categorySchema.safeParse(a.category).data;
     const max = Number.isInteger(a.max_price_cents) && Number(a.max_price_cents) > 0 ? Number(a.max_price_cents) : undefined;
-    const p = typeof a.slug === "string" ? get_product(a.slug) : null;
+    const p = typeof a.slug === "string" ? await get_product(a.slug) : null;
     switch (name) {
       case "search_products": {
-        const r = search_products({ query: String(a.query ?? ""), category: cat, max_price_cents: max });
+        const r = await search_products({ query: String(a.query ?? ""), category: cat, max_price_cents: max });
         r.forEach((x) => seen.set(x.id, { p: x, reason: null }));
         return r.map(brief);
       }
       case "recommend_products": {
-        const r = recommend_products(sessionId, { category: cat, max_price_cents: max, gift: a.gift === true });
-        return r.map((c) => { const x = get_product(c.slug)!; seen.set(x.id, { p: x, reason: c.reason }); return { ...brief(x), why: c.reason }; });
+        const r = await recommend_products(sessionId, { category: cat, max_price_cents: max, gift: a.gift === true });
+        return Promise.all(r.map(async (c) => { const x = (await get_product(c.slug))!; seen.set(x.id, { p: x, reason: c.reason }); return { ...brief(x), why: c.reason }; }));
       }
       case "get_product":
         if (!p) return { error: "No such product" };
@@ -63,7 +63,7 @@ export async function answerWithGroq(text: string, sessionId: string | null, his
       case "propose_cart_change":
         if (!p) return { error: "No such product" };
         try {
-          proposal = propose_cart_change(sessionId, p, Number(a.quantity));
+          proposal = await propose_cart_change(sessionId, p, Number(a.quantity));
           return { proposed: true, needs_confirmation: true };
         } catch (e) {
           return { error: e instanceof AppError ? e.message : "Not possible" };
@@ -86,7 +86,7 @@ export async function answerWithGroq(text: string, sessionId: string | null, his
     if (m.tool_calls?.length) {
       if ((calls += m.tool_calls.length) > 6) throw new Error("Too many tool calls");
       messages.push({ role: "assistant", content: m.content ?? "", tool_calls: m.tool_calls });
-      for (const c of m.tool_calls) messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(run(c.function.name, c.function.arguments)) });
+      for (const c of m.tool_calls) messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(await run(c.function.name, c.function.arguments)) });
       continue;
     }
     const out = (m.content ?? "").trim().slice(0, 700);

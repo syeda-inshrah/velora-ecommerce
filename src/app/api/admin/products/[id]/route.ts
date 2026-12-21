@@ -4,5 +4,5 @@ import { productPatchSchema } from "@/lib/schemas";
 
 export const PUT = adminRoute(async (req, admin, { id }) => {
   const { expectedStock, ...input } = await readJson(req, productPatchSchema);
-  updateProduct(id!, input, expectedStock, admin.email);
+  await updateProduct(id!, input, expectedStock, admin.email);
 });

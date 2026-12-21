@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { getDb, now } from "./db";
+import { db, now } from "./db";
 import { env } from "./env";
 import { formatCents } from "./money";
 import { randomId } from "./tokens";
@@ -36,21 +36,21 @@ function render(o: OrderRow, items: { name: string; q: number; c: number }[], c:
  * Records the messages for an order's current status. Runs inside the caller's transaction,
  * so an order and its receipt are saved together. The dedupe key allows one message per status.
  */
-export function queueOrderMessages(orderId: string): string[] {
-  const db = getDb();
+export async function queueOrderMessages(orderId: string): Promise<string[]> {
   const e = env();
-  const o = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as OrderRow;
-  const items = db.prepare("SELECT name_snapshot AS name, quantity AS q, price_cents_snapshot AS c FROM order_items WHERE order_id = ?").all(orderId) as { name: string; q: number; c: number }[];
+  const o = (await db.get<OrderRow>("SELECT * FROM orders WHERE id = ?", orderId))!;
+  const items = await db.all<{ name: string; q: number; c: number }>("SELECT name_snapshot AS name, quantity AS q, price_cents_snapshot AS c FROM order_items WHERE order_id = ?", orderId);
   const t = now();
   const ids: string[] = [];
-  const insert = db.prepare(
-    `INSERT INTO outbox (id, dedupe_key, channel, template, order_id, recipient, subject, body, body_text, status, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`,
-  );
-  const add = (...v: [string, "email" | "webhook", string, string, string, string, string, "simulated" | "queued"]) => {
+  const add = async (...v: [string, "email" | "webhook", string, string, string, string, string, "simulated" | "queued"]) => {
     const [key, channel, template, recipient, subject, body, text, status] = v;
     const id = randomId("msg");
-    if (insert.run(id, key, channel, template, orderId, recipient, subject, body, text, status, t, t).changes && status === "queued") ids.push(id);
+    const n = await db.run(
+      `INSERT INTO outbox (id, dedupe_key, channel, template, order_id, recipient, subject, body, body_text, status, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (dedupe_key) DO NOTHING`,
+      id, key, channel, template, orderId, recipient, subject, body, text, status, t, t,
+    );
+    if (n && status === "queued") ids.push(id);
   };
 
   const copy = COPY[o.order_status];
@@ -58,22 +58,21 @@ export function queueOrderMessages(orderId: string): string[] {
     const r = render(o, items, copy);
     // Over SMTP every message goes to the owner's test inbox. The shopper address is never used.
     const live = e.transport === "smtp" && !!e.testRecipient && !!e.smtp.host;
-    add(`email:${orderId}:${o.order_status}`, "email", `order-${o.order_status}`, live ? e.testRecipient : o.customer_email, copy.subject, r.html, r.text, live ? "queued" : "simulated");
+    await add(`email:${orderId}:${o.order_status}`, "email", `order-${o.order_status}`, live ? e.testRecipient : o.customer_email, copy.subject, r.html, r.text, live ? "queued" : "simulated");
   }
   if (o.order_status === "placed" && e.webhookUrl && e.webhookSecret) {
     const body = JSON.stringify({ event_id: `evt_${orderId}`, type: "demo.order.placed", order_id: orderId, demo: true, status: o.order_status, total_cents: o.subtotal_cents, timestamp: t });
-    add(`webhook:${orderId}:placed`, "webhook", "order-placed", "n8n webhook", "demo.order.placed", body, body, "queued");
+    await add(`webhook:${orderId}:placed`, "webhook", "order-placed", "n8n webhook", "demo.order.placed", body, body, "queued");
   }
   return ids;
 }
 
 /** Sends queued messages, at most one attempt each. "Sent" is recorded only after the provider accepts. */
 export async function deliver(ids: string[]) {
-  const db = getDb();
   const e = env();
   for (const id of ids) {
     // Claim first: two workers can never send the same message.
-    const row = db.prepare("UPDATE outbox SET error = 'in progress', updated_at = ? WHERE id = ? AND status = 'queued' AND error IS NULL RETURNING *").get(now(), id) as Row | undefined;
+    const row = await db.get<Row>("UPDATE outbox SET error = 'in progress', updated_at = ? WHERE id = ? AND status = 'queued' AND error IS NULL RETURNING *", now(), id);
     if (!row) continue;
     try {
       if (row.channel === "email") {
@@ -87,14 +86,14 @@ export async function deliver(ids: string[]) {
         const r = await fetch(e.webhookUrl, { method: "POST", body: row.body, redirect: "error", signal: AbortSignal.timeout(6000), headers: { "content-type": "application/json", "x-velora-timestamp": ts, "x-velora-signature": `sha256=${signature}` } });
         if (!r.ok) throw new Error(`The webhook answered ${r.status}`);
       }
-      db.prepare("UPDATE outbox SET status = 'sent', error = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+      await db.run("UPDATE outbox SET status = 'sent', error = NULL, updated_at = ? WHERE id = ?", now(), id);
     } catch (err) {
-      db.prepare("UPDATE outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run((err instanceof Error ? err.message : "Unknown error").slice(0, 200), now(), id);
+      await db.run("UPDATE outbox SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", (err instanceof Error ? err.message : "Unknown error").slice(0, 200), now(), id);
     }
   }
 }
 
 export type OutboxItem = { id: string; channel: string; template: string; recipient: string; subject: string; body: string; status: string; error: string | null; createdAt: string };
-export function listOutbox(limit = 50): OutboxItem[] {
-  return getDb().prepare("SELECT id, channel, template, recipient, subject, body, status, error, created_at AS createdAt FROM outbox ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit) as OutboxItem[];
+export function listOutbox(limit = 50): Promise<OutboxItem[]> {
+  return db.all<OutboxItem>('SELECT id, channel, template, recipient, subject, body, status, error, created_at AS "createdAt" FROM outbox ORDER BY created_at DESC, seq DESC LIMIT ?', limit);
 }

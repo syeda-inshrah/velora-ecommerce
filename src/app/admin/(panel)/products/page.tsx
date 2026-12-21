@@ -7,7 +7,7 @@ import { categoryName, LOW_STOCK } from "@/lib/types";
 
 export default async function Products() {
   await requireAdmin();
-  const all = listProducts(true);
+  const all = await listProducts(true);
   return (
     <>
       <div className="ad-top"><h1>Products</h1><Link className="btn" href="/admin/products/new">New product</Link></div>

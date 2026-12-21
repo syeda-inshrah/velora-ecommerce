@@ -18,8 +18,8 @@ const MOMENTS: { at: number; time: string; line: string; slug: string }[] = [
 const CURATED = ["sill-ceramic-vase", "passage-travel-organizer", "halden-linen-throw", "waypoint-luggage-tag", "stave-brass-pen", "clearwater-glass-bottle"];
 const COVERS: Record<string, string> = { home: "halden-linen-throw", desk: "tarn-oak-desk-tray", wellness: "rest-linen-eye-pillow", travel: "waypoint-luggage-tag" };
 
-export default function Home() {
-  const all = listProducts();
+export default async function Home() {
+  const all = await listProducts();
   const find = (slug: string) => all.find((p) => p.slug === slug);
   const moments: Moment[] = [
     { at: 0, time: "", line: "" },

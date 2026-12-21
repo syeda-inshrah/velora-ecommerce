@@ -3,15 +3,19 @@ import path from "node:path";
 /** Reads configuration at call time so tests and scripts can change it. Unsafe settings throw. */
 export function env() {
   const e = process.env;
-  const url = e.DATABASE_URL || "file:./data/velora.db";
-  if (!url.startsWith("file:")) throw new Error("DATABASE_URL must be a SQLite file: URL");
+  const url = (e.DATABASE_URL || "").trim();
+  if (url && !/^postgres(ql)?:\/\//.test(url))
+    throw new Error("DATABASE_URL must be a postgres:// URL (Neon in production). Leave it empty to use the local PGlite database.");
+  // Vercel's filesystem is read-only and temporary: the database must be a real Postgres server there.
+  if (!url && e.VERCEL) throw new Error("DATABASE_URL is not set. On Vercel it must point to Neon Postgres. See README, Deploying.");
   const transport = e.EMAIL_TRANSPORT || "outbox";
   if (transport !== "outbox" && transport !== "smtp") throw new Error("EMAIL_TRANSPORT must be outbox or smtp");
   const provider = e.AI_PROVIDER || "rules";
   if (provider !== "rules" && provider !== "groq") throw new Error("AI_PROVIDER must be rules or groq");
   return {
     demoMode: e.DEMO_MODE === "true",
-    databasePath: path.resolve(/*turbopackIgnore: true*/ process.cwd(), url.slice(5)),
+    databaseUrl: url,
+    pgliteDir: e.PGLITE_DIR?.startsWith("memory://") ? e.PGLITE_DIR : path.resolve(/*turbopackIgnore: true*/ process.cwd(), e.PGLITE_DIR || "data/pglite"),
     origin: e.APP_ORIGIN || "http://localhost:3500",
     provider: provider as "rules" | "groq",
     groqKey: e.GROQ_API_KEY || "",

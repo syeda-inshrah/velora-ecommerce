@@ -20,7 +20,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Rec
   const max = parseDollars(one("max")) ?? undefined;
   const inStock = one("stock") === "in";
   const backwards = min !== undefined && max !== undefined && min > max;
-  const products = backwards ? [] : searchProducts({ q, category, minCents: min, maxCents: max, inStock, sort });
+  const products = backwards ? [] : await searchProducts({ q, category, minCents: min, maxCents: max, inStock, sort });
   const title = category ? categoryName(category) : q ? `Results for “${q}”` : "The collection";
   return (
     <div className="wrap shop">

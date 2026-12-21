@@ -1,12 +1,13 @@
+-- Postgres (Neon in production, PGlite locally). Timestamps are ISO-8601 text, money is integer cents.
 CREATE TABLE products (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   description TEXT NOT NULL,
   category TEXT NOT NULL CHECK (category IN ('home','desk','wellness','travel')),
-  price_cents INTEGER NOT NULL CHECK (typeof(price_cents) = 'integer' AND price_cents > 0),
+  price_cents INTEGER NOT NULL CHECK (price_cents > 0),
   currency TEXT NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
-  stock_quantity INTEGER NOT NULL CHECK (typeof(stock_quantity) = 'integer' AND stock_quantity >= 0),
+  stock_quantity INTEGER NOT NULL CHECK (stock_quantity >= 0),
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   tags TEXT NOT NULL DEFAULT '[]',
   specs TEXT NOT NULL DEFAULT '{}',
@@ -55,11 +56,12 @@ CREATE TABLE order_items (
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   PRIMARY KEY (order_id, product_id)
 );
-CREATE TRIGGER order_items_immutable BEFORE UPDATE ON order_items
-BEGIN SELECT RAISE(ABORT, 'order items are immutable'); END;
+CREATE FUNCTION order_items_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'order items are immutable'; END $$;
+CREATE TRIGGER order_items_immutable BEFORE UPDATE ON order_items FOR EACH ROW EXECUTE FUNCTION order_items_immutable();
 
 CREATE TABLE order_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   from_status TEXT,
   to_status TEXT NOT NULL,
@@ -90,7 +92,7 @@ CREATE TABLE assistant_sessions (
 );
 -- Shopper text is redacted before it is stored. Order lookups are never stored.
 CREATE TABLE assistant_messages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   assistant_session_id TEXT NOT NULL REFERENCES assistant_sessions(id) ON DELETE CASCADE,
   role TEXT NOT NULL CHECK (role IN ('user','assistant')),
   content TEXT NOT NULL,
@@ -112,7 +114,7 @@ CREATE TABLE handoffs (
 );
 
 CREATE TABLE activity (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   action TEXT NOT NULL,
   entity_id TEXT,
   actor TEXT NOT NULL,
@@ -133,14 +135,15 @@ CREATE TABLE outbox (
   status TEXT NOT NULL CHECK (status IN ('simulated','queued','sent','failed')),
   error TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  seq INTEGER GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX outbox_created ON outbox(created_at);
 
 CREATE TABLE rate_limits (
   key TEXT PRIMARY KEY,
   count INTEGER NOT NULL,
-  reset_at INTEGER NOT NULL
+  reset_at BIGINT NOT NULL
 );
 
 -- Products opened in this browser session. Drives personal recommendations, nothing else.

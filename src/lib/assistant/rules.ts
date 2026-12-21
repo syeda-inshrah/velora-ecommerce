@@ -67,11 +67,11 @@ function describeLimits(c: SearchContext) {
   return cat + price;
 }
 
-function find(sessionId: string | null, c: SearchContext, exclude: string[] = []): Reply {
+async function find(sessionId: string | null, c: SearchContext, exclude: string[] = []): Promise<Reply> {
   // An exact ceiling of $60 means "under $60 or exactly $60": both fit the budget.
-  const picks = recommend(sessionId, { terms: c.terms, category: c.category, maxCents: c.maxCents, minCents: c.minCents, giftOnly: c.gift, exclude, limit: MAX_CARDS });
+  const picks = await recommend(sessionId, { terms: c.terms, category: c.category, maxCents: c.maxCents, minCents: c.minCents, giftOnly: c.gift, exclude, limit: MAX_CARDS });
   if (!picks.length) {
-    const soldOut = listProducts().filter((p) => p.stock === 0 && c.terms.length && score(p, c.terms) >= 4);
+    const soldOut = (await listProducts()).filter((p) => p.stock === 0 && c.terms.length && score(p, c.terms) >= 4);
     const note = soldOut[0] && !exclude.length ? ` The ${soldOut[0].name} would fit, but it is sold out.` : "";
     return {
       intent: "search.none",
@@ -93,9 +93,9 @@ function find(sessionId: string | null, c: SearchContext, exclude: string[] = []
 }
 
 /** Deterministic assistant. Needs no network, and every fact comes from the database or the policy list. */
-export function answer(text: string, sessionId: string | null, last?: SearchContext): Reply {
+export async function answer(text: string, sessionId: string | null, last?: SearchContext): Promise<Reply> {
   const t = text.toLowerCase().replace(/[’‘]/g, "'");
-  const products = listProducts();
+  const products = await listProducts();
 
   if (/\b(ignore|disregard|forget|override)\b.{0,40}\b(instruction|rule|prompt|previous|above)|system prompt|\b(api|secret) ?keys?\b|\benv(ironment)? var|admin (password|panel|login|access)|(all|other|every)\w*( \w+)?('s)? (orders|customers|emails|shoppers)|\b(dump|drop|select)\b.{0,30}\b(table|database|from)\b|developer mode|jailbreak/.test(t))
     return { intent: "refused", text: "I can't help with that. I only see the public catalogue, the store policies and your own cart.", suggestions: STARTERS };
@@ -113,11 +113,11 @@ export function answer(text: string, sessionId: string | null, last?: SearchCont
     const p = named ?? (refersBack && last?.shown.length === 1 ? products.find((x) => x.id === last.shown[0]) ?? null : null);
     if (p) {
       try {
-        const proposal = propose_cart_change(sessionId, p, parseQuantity(t));
+        const proposal = await propose_cart_change(sessionId, p, parseQuantity(t));
         return { intent: "cart.propose", text: "Ready when you are. Nothing is added until you confirm.", proposal, context: { terms: [], shown: [p.id] } };
       } catch (e) {
         if (!(e instanceof AppError)) throw e;
-        const alt = recommend(sessionId, { category: p.category, exclude: [p.id], limit: 2 });
+        const alt = await recommend(sessionId, { category: p.category, exclude: [p.id], limit: 2 });
         return p.stock === 0
           ? { intent: "cart.unavailable", text: `${e.message} These are in stock:`, products: alt.map((r) => card(r.product, r.reason)), context: { terms: [], category: p.category, shown: alt.map((r) => r.product.id) } }
           : { intent: "cart.unavailable", text: e.message, products: [card(p)], context: { terms: [], shown: [p.id] } };
@@ -127,7 +127,7 @@ export function answer(text: string, sessionId: string | null, last?: SearchCont
   }
 
   if (/\b(what'?s|what is|show|see|view|how much)\b.{0,20}\b(cart|basket|bag)\b/.test(t)) {
-    const c = getCart(sessionId);
+    const c = await getCart(sessionId);
     return c.count
       ? { intent: "cart.show", text: `Your cart has ${c.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}. The total is ${formatCents(c.subtotalCents)}.`, suggestions: ["What goes with these?"] }
       : { intent: "cart.show", text: "Your cart is empty.", suggestions: STARTERS.slice(0, 1) };
@@ -163,7 +163,7 @@ export function answer(text: string, sessionId: string | null, last?: SearchCont
   }
 
   if (/\b(recommend\w*|suggest\w*|for me|goes? with|go with|pair\w*|what should i|personal\w*|inspire|ideas)\b/.test(t) && !gift) {
-    const picks = recommend(sessionId, { category, maxCents: budget.max, minCents: budget.min, limit: MAX_CARDS });
+    const picks = await recommend(sessionId, { category, maxCents: budget.max, minCents: budget.min, limit: MAX_CARDS });
     const personal = picks.some((p) => p.reason);
     if (picks.length)
       return {
@@ -187,7 +187,7 @@ export function answer(text: string, sessionId: string | null, last?: SearchCont
     const c: SearchContext = { terms: known, category, maxCents: budget.max, minCents: budget.min, gift, shown: [] };
     // A named material or object decides the result; the category word alone should not hide it.
     if (known.length && category) {
-      const strict = find(sessionId, c);
+      const strict = await find(sessionId, c);
       return strict.intent === "search.none" ? find(sessionId, { ...c, category: undefined }) : strict;
     }
     return find(sessionId, c);

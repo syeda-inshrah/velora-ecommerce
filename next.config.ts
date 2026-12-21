@@ -20,7 +20,8 @@ const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
   devIndicators: false,
-  serverExternalPackages: ["better-sqlite3"],
+  // Loaded from node_modules at run time: PGlite ships WebAssembly and data files, pg has optional native parts.
+  serverExternalPackages: ["@electric-sql/pglite", "pg"],
   images: { formats: ["image/webp"], deviceSizes: [390, 640, 828, 1120, 1440, 1920], qualities: [75, 85] },
   async headers() {
     return [
