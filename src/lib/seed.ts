@@ -1,4 +1,4 @@
-import type { Db } from "./db";
+import { db, type Row } from "./db";
 import type { CategoryId, OrderStatus, Specs } from "./types";
 import { randomReference, verificationHash } from "./tokens";
 
@@ -100,19 +100,29 @@ export const PAIRS: Record<string, string[]> = {
 export const APPROVED_IMAGES = PRODUCTS.map((p) => `/images/products/${p.slug}.webp`);
 export const SEED_SESSION = "seed";
 
-export function seedProducts(db: Db) {
+/** A connection that takes `$1`-style queries: the migration transaction, or the shared pool. */
+export type SeedConn = { query(text: string, params: unknown[]): Promise<{ rows: Row[] }> };
+const sharedConn: SeedConn = { query: async (t, p) => ({ rows: await db.all(t, ...p) }) };
+
+/** Idempotent: adds missing products by slug and never overwrites one that exists, so admin edits survive. */
+export async function seedProducts(c: SeedConn): Promise<number> {
   const t = new Date().toISOString();
-  const ins = db.prepare(
-    `INSERT INTO products (id, slug, name, description, category, price_cents, stock_quantity, tags, specs, image_path, sort_order, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-  );
-  PRODUCTS.forEach((p, i) =>
-    ins.run(`prd_${p.slug}`, p.slug, p.name, p.description, p.category, p.price, p.stock, JSON.stringify(p.tags), JSON.stringify(p.specs), `/images/products/${p.slug}.webp`, i + 1, t, t),
-  );
+  let added = 0;
+  for (const [i, p] of PRODUCTS.entries()) {
+    const r = await c.query(
+      `INSERT INTO products (id, slug, name, description, category, price_cents, stock_quantity, tags, specs, image_path, sort_order, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (slug) DO NOTHING RETURNING id`,
+      [`prd_${p.slug}`, p.slug, p.name, p.description, p.category, p.price, p.stock, JSON.stringify(p.tags), JSON.stringify(p.specs), `/images/products/${p.slug}.webp`, i + 1, t, t],
+    );
+    added += r.rows.length;
+  }
+  return added;
 }
 
 /** Fictional orders so the dashboard has something to show. Marked "Sample" everywhere in the admin. */
-export function seedSampleOrders(db: Db) {
+export async function seedSampleOrders(c: SeedConn): Promise<number> {
+  // Only into a store with no orders at all, so it can never mix with real demo activity.
+  if ((await c.query("SELECT 1 FROM orders LIMIT 1", [])).rows.length) return 0;
   const people = ["Ines Sample", "Theo Sample", "Mara Sample", "Jonas Sample", "Priya Sample", "Owen Sample"];
   const plan: { daysAgo: number; status: OrderStatus; items: [number, number][] }[] = [
     { daysAgo: 13, status: "delivered", items: [[1, 2], [4, 1]] },
@@ -129,37 +139,42 @@ export function seedSampleOrders(db: Db) {
     placed: ["placed"], processing: ["placed", "processing"], shipped: ["placed", "processing", "shipped"],
     delivered: ["placed", "processing", "shipped", "delivered"], cancelled: ["placed", "cancelled"],
   };
-  const order = db.prepare(
-    `INSERT INTO orders (id, public_reference, session_id, customer_name, customer_email, order_status, subtotal_cents, idempotency_key, verification_hash, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-  );
-  const item = db.prepare("INSERT INTO order_items VALUES (?,?,?,?,?)");
-  const event = db.prepare("INSERT INTO order_events (order_id, from_status, to_status, actor, created_at) VALUES (?,?,?,?,?)");
-  plan.forEach((o, i) => {
+  const known = new Set((await c.query("SELECT id FROM products", [])).rows.map((r) => r.id as string));
+  let added = 0;
+  for (const [i, o] of plan.entries()) {
     const at = Date.now() - o.daysAgo * 86_400_000;
     const id = `ord_seed_${i + 1}`;
     const ref = randomReference();
     const email = `sample${i + 1}@example.com`;
-    const lines = o.items.map(([p, q]) => ({ p: PRODUCTS[p]!, q }));
+    const lines = o.items.map(([p, q]) => ({ p: PRODUCTS[p]!, q })).filter((l) => known.has(`prd_${l.p.slug}`));
+    if (!lines.length) continue;
     const total = lines.reduce((s, l) => s + l.p.price * l.q, 0);
     const chain = steps[o.status];
     const stamp = (k: number) => new Date(Math.min(at + k * 20 * 3_600_000, Date.now() - 60_000)).toISOString();
-    order.run(id, ref, SEED_SESSION, people[i % people.length], email, o.status, total, `seed-${i + 1}`, verificationHash(ref, email), stamp(0), stamp(chain.length - 1));
-    for (const l of lines) item.run(id, `prd_${l.p.slug}`, l.p.name, l.p.price, l.q);
-    chain.forEach((s, k) => event.run(id, chain[k - 1] ?? null, s, "seed", stamp(k)));
-  });
+    const r = await c.query(
+      `INSERT INTO orders (id, public_reference, session_id, customer_name, customer_email, order_status, subtotal_cents, idempotency_key, verification_hash, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id`,
+      [id, ref, SEED_SESSION, people[i % people.length], email, o.status, total, `seed-${i + 1}`, verificationHash(ref, email), stamp(0), stamp(chain.length - 1)],
+    );
+    if (!r.rows.length) continue;
+    for (const l of lines) await c.query("INSERT INTO order_items VALUES ($1,$2,$3,$4,$5)", [id, `prd_${l.p.slug}`, l.p.name, l.p.price, l.q]);
+    for (const [k, s] of chain.entries())
+      await c.query("INSERT INTO order_events (order_id, from_status, to_status, actor, created_at) VALUES ($1,$2,$3,$4,$5)", [id, chain[k - 1] ?? null, s, "seed", stamp(k)]);
+    added++;
+  }
+  return added;
 }
 
-export function seedAll(db: Db) {
-  seedProducts(db);
-  seedSampleOrders(db);
+/** Safe to run any number of times. */
+export async function seedAll(c: SeedConn = sharedConn) {
+  return { products: await seedProducts(c), sampleOrders: await seedSampleOrders(c) };
 }
 
 /** Clears shopper data and restores the seed. Admin accounts and sessions stay. */
-export function resetDemo(db: Db) {
-  db.transaction(() => {
+export async function resetDemo() {
+  await db.tx(async () => {
     for (const t of ["outbox", "order_events", "order_items", "orders", "cart_items", "carts", "product_views", "assistant_messages", "assistant_sessions", "handoffs", "activity", "products"])
-      db.prepare(`DELETE FROM ${t}`).run();
-    seedAll(db);
-  }).immediate();
+      await db.run(`DELETE FROM ${t}`);
+    await seedAll();
+  });
 }

@@ -1,11 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { redact } from "@/lib/assistant/redact";
 import { verifyClaims } from "@/lib/assistant/groq";
 import { parseBudget } from "@/lib/assistant/rules";
-import { getProductBySlug, searchProducts } from "@/lib/catalog";
+import { listProducts, searchIn } from "@/lib/catalog";
+import type { Product } from "@/lib/types";
 import { formatCents, parseDollars } from "@/lib/money";
 import { checkoutSchema, productSchema } from "@/lib/schemas";
 import { TRANSITIONS } from "@/lib/types";
+
+
+// Search runs over products loaded once from the seeded database.
+let all: Product[] = [];
+beforeAll(async () => { all = await listProducts(); });
 
 describe("money", () => {
   it("parses dollars to exact cents", () => {
@@ -20,7 +26,7 @@ describe("money", () => {
 });
 
 describe("search", () => {
-  const slugs = (f: Parameters<typeof searchProducts>[0]) => searchProducts(f).map((p) => p.slug);
+  const slugs = (f: Parameters<typeof searchIn>[0]) => searchIn(f, all).map((p) => p.slug);
   it("finds ceramic in any case, name matches first", () => {
     const r = slugs({ q: "CeRaMiC" });
     expect(r).toEqual(slugs({ q: "ceramic" }));
@@ -53,7 +59,7 @@ describe("assistant parsing and safety", () => {
     expect(r).toBe("I am [email], [number], order [order reference]");
   });
   it("rejects invented prices and discounts from a model", () => {
-    const mug = getProductBySlug("orrin-ceramic-mug")!;
+    const mug = all.find((p) => p.slug === "orrin-ceramic-mug")!;
     expect(() => verifyClaims("The Orrin mug is $28.", [mug], false)).not.toThrow();
     expect(() => verifyClaims("The Orrin mug is $19.", [mug], false)).toThrow();
     expect(() => verifyClaims("Use the 20% off promo code today", [mug], true)).toThrow();

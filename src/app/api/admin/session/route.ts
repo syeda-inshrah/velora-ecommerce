@@ -10,6 +10,6 @@ export const POST = route(async (req) => {
 });
 export const DELETE = route(async () => {
   const jar = await cookies();
-  logout(jar.get(ADMIN_COOKIE)?.value);
+  await logout(jar.get(ADMIN_COOKIE)?.value);
   jar.delete(ADMIN_COOKIE);
 });

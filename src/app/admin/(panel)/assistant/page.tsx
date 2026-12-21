@@ -12,7 +12,7 @@ const nameOf = (i: string) => INTENT[i] ?? (i.startsWith("policy") ? "Policy que
 
 export default async function Assistant() {
   await requireAdmin();
-  const s = assistantStats();
+  const s = await assistantStats();
   const e = env();
   const groups = new Map<string, number>();
   for (const i of s.intents) groups.set(nameOf(i.intent), (groups.get(nameOf(i.intent)) ?? 0) + i.n);

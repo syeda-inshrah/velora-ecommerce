@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Demo order placed" };
 
 export default async function Complete({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
   const { ref } = await searchParams;
-  const order = typeof ref === "string" ? orderForSession(await readSession(), ref) : null;
+  const order = typeof ref === "string" ? await orderForSession(await readSession(), ref) : null;
   if (!order)
     return <div className="wrap page empty"><h1>That order isn&apos;t in this browser</h1><p>Look it up with its reference and the email used at checkout.</p><Link className="btn" href="/orders">Track a demo order</Link></div>;
   return (

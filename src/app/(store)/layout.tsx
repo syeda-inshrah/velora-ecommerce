@@ -11,7 +11,7 @@ import { CATEGORIES } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
-  const cart = getCart(await readSession());
+  const cart = await getCart(await readSession());
   return (
     <StoreProvider initialCart={cart}>
       <SmoothScroll />

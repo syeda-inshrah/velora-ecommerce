@@ -10,9 +10,15 @@ if (!fs.existsSync(".env.local")) {
 loadEnv();
 
 void (async () => {
-  const { getDb } = await import("../src/lib/db");
-  const db = getDb();
-  const n = (t: string) => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get();
-  console.log(`Database ready: ${n("products")} products, ${n("orders")} orders, ${n("users")} admin account(s).`);
-  if (!n("users")) console.log("Next: npm run admin:create");
+  const { db, closeDb, driver } = await import("../src/lib/db");
+  const d = await driver();
+  if (d.kind === "postgres") {
+    // Remote databases are only changed by the explicit command.
+    const { migrate } = await import("../src/lib/migrate");
+    await migrate(d);
+  }
+  const n = async (t: string) => db.value<number>(`SELECT COUNT(*) FROM ${t}`);
+  console.log(`Database ready (${d.kind}): ${await n("products")} products, ${await n("orders")} orders, ${await n("users")} admin account(s).`);
+  if (!(await n("users"))) console.log("Next: npm run admin:create");
+  await closeDb();
 })();

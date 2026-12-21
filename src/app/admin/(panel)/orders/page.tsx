@@ -9,7 +9,7 @@ export default async function Orders({ searchParams }: { searchParams: Promise<{
   await requireAdmin();
   const q = (await searchParams).status;
   const status = ORDER_STATUSES.find((s) => s === q);
-  const orders = adminOrders(status);
+  const orders = await adminOrders(status);
   return (
     <>
       <div className="ad-top"><div><h1>Orders</h1><p className="ad-note">Placed, processing, shipped, delivered. An order can be cancelled until it ships, and cancelling returns its stock.</p></div></div>

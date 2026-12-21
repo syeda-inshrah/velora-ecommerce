@@ -22,6 +22,39 @@ Local demo mode, 20 and 21 December 2026, Node 20.20 on WSL2. No network provide
 
 - **Final pictures** were added after the browser tests. They were checked once by eye, and the main pages and two sample pictures load from the preview. File names and page code did not change.
 
+## Database move to Postgres (21 December)
+
+The Vercel error `ENOENT: mkdir '/var/task/data'` came from the SQLite file being opened on Vercel's read-only disk. SQLite was replaced by Postgres: Neon through `DATABASE_URL` in production, PGlite in `data/pglite` locally. The UI, animations and features did not change.
+
+| Check | Result |
+|---|---|
+| Type check and lint | Pass |
+| Unit and database tests on PGlite | Pass, 60 of 60 |
+| Race test: six processes buy the last three pens through the production `pg` driver | Pass: three orders, three refusals, stock 0 |
+| Production build | Pass |
+| Browser tests for every database flow (9): search, sold out, chat to cart, checkout to tracking to admin, product edit, chat note, private order lookup, sign-in, API security | Pass, 9 of 9 |
+| `db:migrate` run twice over the `pg` driver against a Postgres-compatible server | First run created the schema, 12 products and 9 sample orders. The second changed nothing |
+| Vercel without `DATABASE_URL` | Refuses with a clear message instead of writing to disk |
+| Existing local data | Copied from `data/velora.db` into PGlite: 9 orders, admin account and password, chats. The SQLite file was not changed |
+| `npm audit` (production) | 0 known vulnerabilities |
+
+Not tested: a real Neon database (no connection string was provided) and a real Vercel deployment. The Postgres-compatible server used for these tests is PGlite behind a socket, not Neon itself. Layout and day-scene browser tests were not rerun, since no page or style changed.
+
+## Neon production database (21 December)
+
+| Check | Result |
+|---|---|
+| Connection from `.env.local` (pooled endpoint, SSL) | Connected to `neondb`, Postgres 18.7 |
+| `npm run db:migrate`, first run | Applied `001_init.sql`, added 12 products and 9 sample orders |
+| `npm run db:migrate`, second run | Changed nothing |
+| Cart, checkout, replay, stock, tracking, admin status change, receipt and assistant on Neon | All worked inside one transaction that was then rolled back. Neon afterwards: still 9 orders, pen stock 3 |
+| Production build | Pass |
+| Built app against Neon over HTTP | Health ok, store pages 200, admin redirects without sign-in, wrong password refused |
+
+The production admin account was created on Neon and checked: sign-in and sign-out work, and a wrong password is refused.
+
+Not done: Vercel's settings could not be read from this computer.
+
 ## Acceptance tests from the specification
 
 | Requirement | Covered by |
@@ -59,7 +92,6 @@ Local demo mode, 20 and 21 December 2026, Node 20.20 on WSL2. No network provide
 ## Known limits
 
 - Rate limits use the forwarded client address. Without a trusted proxy that address can be faked, so login and tracking also limit by email and by reference.
-- SQLite suits one server. See "Before any deployment" in the README.
 - The automated accessibility checks do not replace a test with a screen reader.
 - Safari and Firefox were not tested.
 

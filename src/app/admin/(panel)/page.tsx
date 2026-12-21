@@ -14,9 +14,7 @@ const ACTIONS: Record<string, string> = {
 
 export default async function Overview() {
   await requireAdmin();
-  const d = dashboard();
-  const orders = adminOrders(undefined, 5);
-  const activity = recentActivity();
+  const [d, orders, activity] = await Promise.all([dashboard(), adminOrders(undefined, 5), recentActivity()]);
   return (
     <>
       <div className="ad-top"><div><h1>Overview</h1><p className="ad-note">Demo data. {d.sampleOrders} of {d.orders} orders are seeded samples. No money has changed hands.</p></div></div>

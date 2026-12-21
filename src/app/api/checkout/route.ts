@@ -6,9 +6,9 @@ import { rateLimit } from "@/lib/ratelimit";
 import { checkoutSchema } from "@/lib/schemas";
 
 export const POST = route(async (req) => {
-  rateLimit("checkout", clientIp(req), 60, 10 * 60_000);
+  await rateLimit("checkout", clientIp(req), 60, 10 * 60_000);
   const input = await readJson(req, checkoutSchema);
-  const r = placeOrder(await ensureSession(), input);
+  const r = await placeOrder(await ensureSession(), input);
   if (r.messageIds.length) after(() => deliver(r.messageIds));
   return { reference: r.reference, replayed: r.replayed };
 });
